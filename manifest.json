@@ -1,0 +1,9 @@
+{
+  "display_name": "Palimpsest · 重写本",
+  "loading_order": 80,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "author": "Luna & Sol",
+  "version": "0.1.4"
+}
