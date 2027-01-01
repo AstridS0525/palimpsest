@@ -11,13 +11,31 @@ const option=(v,label,selected)=>'<option value="'+E(v)+'"'+(v===selected?' sele
 const cardDate=c=>c.recent||c.date;
 const idOwn=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
 const clone=x=>JSON.parse(JSON.stringify(x));
-export function mountArchive({adapter,css,onClose=()=>{}}){
+export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
+ const previousFocus=document.activeElement;
  let state,stateLoaded=false;
  try{state=validateState(adapter.load());stateLoaded=true;}catch{state=defaults();}
  const host=document.createElement('div');host.id='palimpsest-archive-host';
  // Mount above body so a theme's body transform/zoom cannot resize the archive.
  for(const [k,v] of Object.entries({position:'fixed',inset:'0',display:'block',visibility:'visible',opacity:'1','pointer-events':'auto','touch-action':'auto',width:'100%',height:'100%',top:'0',left:'0',right:'0',bottom:'0',zoom:'1','clip-path':'none',filter:'none','min-width':'0','min-height':'0','max-width':'none','max-height':'none',margin:'0',padding:'0',border:'0',transform:'none','box-sizing':'border-box','z-index':'2147483000',overflow:'hidden'}))host.style.setProperty(k,v,'important');
- const root=host.attachShadow({mode:'open'});document.documentElement.append(host);
+ // Android browsers can have a native modal (top layer) above the entire document.
+ // Use our own dialog on demand; the archive still uses the same isolated shadow UI.
+ const root=host.attachShadow({mode:'open'});
+ let surface=null,mode=surfaceMode;
+ if(mode==='native'){
+   try{
+     surface=document.createElement('dialog');surface.id='palimpsest-modal-surface';
+     if(typeof surface.showModal!=='function')throw new Error('浏览器不支持原生弹层');
+     for(const [k,v] of Object.entries({position:'fixed',inset:'0',display:'block',visibility:'visible',opacity:'1','pointer-events':'auto',width:'100%',height:'100%','min-width':'0','min-height':'0','max-width':'none','max-height':'none',margin:'0',padding:'0',border:'0',background:'transparent',transform:'none',filter:'none','clip-path':'none','box-sizing':'border-box',overflow:'hidden','z-index':'2147483000'}))surface.style.setProperty(k,v,'important');
+     surface.setAttribute('aria-label','Palimpsest · 重写本');
+     document.body.append(surface);surface.append(host);
+     surface.showModal();
+   }catch(e){
+     surface?.remove();surface=null;mode='body';
+     console.warn('[Palimpsest] 原生弹层不可用，使用普通浮层',e);
+   }
+ }
+ if(!surface)(mode==='body'?document.body:document.documentElement).append(host);
  root.innerHTML='<style>'+css+'</style><div class="p-overlay"><section class="p-shell" role="dialog" aria-modal="true" aria-label="重写本"><header class="p-header"><div class="p-brand"><span class="p-mark">P<span>.</span></span><div><div class="p-wordmark">Palimpsest</div><div class="p-subtitle">重写本 · 私人档案馆</div></div></div><div class="p-head-actions">'+btn('refresh',icon('refresh')+'<span>刷新</span>','','p-icon','title="刷新角色列表" aria-label="刷新角色列表"')+btn('close',icon('close'),'','p-icon','title="关闭" aria-label="关闭"')+'</div></header><div class="p-layout"><nav class="p-nav" aria-label="档案导航"></nav><main class="p-main"><div class="p-toolbar"></div><div class="p-content" tabindex="-1"></div></main></div><div class="p-status" role="status" aria-live="polite"></div><div class="p-toast" role="status" aria-live="polite"></div><input type="file" class="p-import" accept=".json,application/json" hidden></section></div>';
  const $=sel=>root.querySelector(sel),content=$('.p-content'),toolbar=$('.p-toolbar'),nav=$('.p-nav');
  let cached,navState;
@@ -26,7 +44,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  let cards=[],storyMap=cached.map,indexInfo=cached.info,autoIndex=cached.auto,storyErrors=new Map(),firstMap=new Map(),fullHits=null,scanResults=[],scanned=false,scanRequested=navState.scanRequested,detailErrors=0;
  let reader=null,readerMode='opening',readerPage=0,storySort=navState.storySort,storyMin=navState.storyMin,readerController=null;
  let pairSelection=new Set(navState.pairSelection),scanCondition=navState.scanCondition,batchPreview=null,batchReceipt=null;
- let openingTarget=false,active=navState.active,detail=null,detailTab='versions',versionFilter='',compare=null,edit=null,query=navState.views[active].query,filter=navState.views[active].filter,selected=new Set(navState.selected),scanMode=navState.scanMode,job=null,jobStatus='',toastTimer,page=1,undo=[],closing=false,focusBefore=document.activeElement;
+ let openingTarget=false,active=navState.active,detail=null,detailTab='versions',versionFilter='',compare=null,edit=null,query=navState.views[active].query,filter=navState.views[active].filter,selected=new Set(navState.selected),scanMode=navState.scanMode,job=null,jobStatus='',toastTimer,page=1,undo=[],closing=false,focusBefore=previousFocus;
  let roleReady=false,renderedReady=false,renderedKey='',renderedPage=1,navTimer,indexTimer,indexDirty=false;
  const views=navState.views,positions=Object.assign(Object.create(null),navState.positions);
  function routeKey(){
@@ -99,7 +117,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  function paginate(items,html){const visible=items.slice(0,page*40);return visible.map(html).join('')+(items.length>visible.length?'<div class="p-more">'+btn('more','显示更多（'+(items.length-visible.length)+'）')+'</div>':'');}
  function renderToolbar(){
    setTheme();
-   nav.innerHTML=Object.entries(labels).map(([k,v])=>'<button class="p-nav-btn '+(active===k?'active':'')+'" data-action="nav" data-id="'+k+'" '+(active===k?'aria-current="page"':'')+'>'+icon(k)+'<span>'+v+'</span></button>').join('')+'<span class="p-nav-end">Luna &amp; Sol<br>v0.1.5</span>';
+   nav.innerHTML=Object.entries(labels).map(([k,v])=>'<button class="p-nav-btn '+(active===k?'active':'')+'" data-action="nav" data-id="'+k+'" '+(active===k?'aria-current="page"':'')+'>'+icon(k)+'<span>'+v+'</span></button>').join('')+'<span class="p-nav-end">Luna &amp; Sol<br>v0.1.6</span>';
    const hasSearch=!detail&&!compare&&!edit&&!batchPreview&&(active==='people'||active==='stories'||active==='scan');
    toolbar.innerHTML=(detail||compare||edit||batchPreview?'<div class="p-crumb">'+btn('back',icon('back')+' 返回','','p-quiet')+'<span>'+E(batchPreview?'批量归档确认':compare?'版本对比':edit?'编辑档案':detail?.type==='story'?'故事档案':'人物档案')+'</span></div>':hasSearch?'<div class="p-search">'+icon('search')+'<input class="p-query" aria-label="搜索" placeholder="'+(active==='people'?'搜索人物、版本、标签…':active==='stories'?'搜索标题、人物、备注、最近消息…':'搜索角色或文件名…')+'" value="'+E(query)+'"><button data-action="clear-query" title="清空搜索" aria-label="清空搜索">'+icon('close')+'</button></div>':'')+(adapter.demo?'<span class="p-demo">离线演示</span>':'');
  }
@@ -431,12 +449,14 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
    try{await adapter.open(c,s);job=null;openingTarget=false;close();}catch(e){job=null;openingTarget=false;jobStatus='';render();toast(e.message);}
  }
  function close(){
-   if(closing)return;if(openingTarget){toast('正在切换聊天，请稍等');return;}flushCache();closing=true;releaseReader();job?.abort();clearTimeout(toastTimer);window.removeEventListener('pagehide',flushCache);document.removeEventListener('keydown',keyCapture,true);host.remove();try{focusBefore?.focus();}catch{}onClose();
+   if(closing)return;if(openingTarget){toast('正在切换聊天，请稍等');return;}closing=true;try{flushCache();}catch(e){console.warn('[Palimpsest] 缓存保存失败',e);}releaseReader();job?.abort();clearTimeout(toastTimer);window.removeEventListener('pagehide',flushCache);document.removeEventListener('keydown',keyCapture,true);host.remove();try{if(surface?.open)surface.close();}catch{}surface?.remove();try{focusBefore?.focus();}catch{}onClose();
  }
  function keyCapture(e){
    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}
    else if(e.key==='Tab'){let focusables=[...root.querySelectorAll('button:not([disabled]),a[href],input:not([hidden]),select,textarea,summary,[tabindex="0"]')].filter(x=>x.getClientRects().length);if(!focusables.length)return;const i=focusables.indexOf(root.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();focusables[focusables.length-1].focus();}else if(!e.shiftKey&&(i<0||i===focusables.length-1)){e.preventDefault();focusables[0].focus();}}
  }
+ surface?.addEventListener('cancel',e=>{e.preventDefault();close();});
+ surface?.addEventListener('close',close);
  document.addEventListener('keydown',keyCapture,true);window.addEventListener('pagehide',flushCache);content.addEventListener('scroll',scheduleNav,{passive:true});
  root.addEventListener('input',e=>{if(e.target.matches('.p-query')){query=e.target.value;if(active==='scan')pairSelection.clear();fullHits=null;page=1;render(false,false);const button=content.querySelector('[data-action="full-search"]');if(button)button.disabled=!query.trim();}});
  root.addEventListener('change',e=>{
@@ -516,7 +536,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
      case 'clear-cache':if(job){toast('请先停止当前任务');break;}if(!confirm('清除当前浏览器的故事缓存？原始聊天和归档不会改变。'))break;releaseReader();clearTimeout(indexTimer);indexDirty=false;autoIndex=false;storyMap.clear();indexInfo.clear();storyErrors.clear();firstMap.clear();fullHits=null;adapter.cache?.clear('index');render();toast('已清空本机索引');break;
    }}catch(err){toast(err.message||'操作失败');}
  });
- render(false);setTimeout(()=>{try{root.querySelector('[data-action="close"]')?.focus({preventScroll:true});}catch{}},0);
+ try{render(false);}catch(e){close();throw e;}setTimeout(()=>{try{root.querySelector('[data-action="close"]')?.focus({preventScroll:true});}catch{}},0);
  refresh().catch(e=>{if(!closing){job=null;jobStatus='无法读取角色库，请点击刷新重试';render(true);toast('读取失败：'+(e?.message||'未知错误'));}});
- return {close,host,root};
+ return {close,host,root,surface,mode};
 }
