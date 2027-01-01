@@ -2,8 +2,8 @@
 import {liveAdapter,ensureArchiveContext} from './adapter.mjs';
 import {mountArchive} from './app.mjs';
 
-const launchVersion='v0.1.6';
-const androidBrowser=/Android/i.test(navigator.userAgent)&&!window.__TAURI__&&!window.__TAURI_INTERNALS__;
+const launchVersion='v0.1.7';
+const tauriClient=!!(window.__TAURI__||window.__TAURI_INTERNALS__);
 const modeLabels={native:'原生弹层',body:'兼容浮层',root:'普通浮层'};
 let current=null,opening=false,lastTap=0,latestStatus='等待打开',latestError=false;
 const boundLaunchers=new WeakSet();
@@ -38,7 +38,13 @@ function surfaceVisible(view){
  const hit=document.elementFromPoint(x,y);
  return !!hit&&(hit===view.host||hit===view.surface||view.host.contains(hit));
 }
-async function openArchive(requestedMode){
+// Prefer native browser modals on all browsers, including cloud-hosted ST and iOS.
+// Keep Tauri's previously working root portal first. The explicit backup starts
+// with the opposite kind of surface, but both buttons can fall back automatically.
+function launchOrder(backup){
+ return tauriClient?(backup?['native','body','root']:['root','native','body']):(backup?['body','root','native']:['native','body','root']);
+}
+async function openArchive(backup=false){
  if(opening)return;
  if(current&&surfaceVisible(current))return;
  if(current){try{current.close();}catch{}current=null;}
@@ -46,21 +52,31 @@ async function openArchive(requestedMode){
  try{
    let ready=false;try{ready=!!window.SillyTavern?.getContext?.();}catch{}
    if(!ready){launchStatus('正在连接酒馆接口…');await Promise.race([ensureArchiveContext(),new Promise(resolve=>setTimeout(resolve,1200))]);}
-   const mode=requestedMode||(androidBrowser?'native':'root');
-   const view=mountArchive({adapter:liveAdapter(),css,surfaceMode:mode,onClose:()=>{current=null;launchStatus('已关闭，可以重新打开');}});
-   current=view;
-   // Check layout after the browser has applied styles, not just DOM insertion.
-   await new Promise(resolve=>setTimeout(resolve,80));
-   if(current!==view)return;
-   if(surfaceVisible(view))launchStatus('已打开 · '+modeLabels[view.mode]);
-   else{
-     try{view.close();}catch{}current=null;cleanupSurface();
-     launchStatus('窗口已创建但不可见 · '+modeLabels[view.mode]+'，请试另一种打开方式',true);
+   const tried=new Set(),errors=[];
+   for(const mode of launchOrder(backup)){
+     if(tried.has(mode))continue;tried.add(mode);
+     launchStatus((errors.length?'自动切换至':'正在打开')+' · '+modeLabels[mode]+'…');
+     let view=null;
+     try{
+       view=mountArchive({adapter:liveAdapter(),css,surfaceMode:mode,deferStart:true,onClose:()=>{if(view&&current===view){current=null;launchStatus('已关闭，可以重新打开');}}});
+       current=view;tried.add(view.mode);
+       // Check the rendered surface before starting role or story requests.
+       await new Promise(resolve=>setTimeout(resolve,80));
+       if(current!==view)return; // The user already closed it: do not reopen.
+       if(surfaceVisible(view)){
+         launchStatus('已打开 · '+modeLabels[view.mode]+(errors.length?'（自动兼容）':''));
+         view.start();return;
+       }
+       errors.push(modeLabels[view.mode]+'不可见');
+     }catch(e){errors.push(modeLabels[view?.mode||mode]+'：'+(e?.message||String(e)));}
+     try{view?.close();}catch{}
+     current=null;cleanupSurface();
    }
+   reportLaunchError(new Error('所有打开方式均失败（'+errors.join('；')+'）'));
  }catch(e){cleanupSurface();current=null;reportLaunchError(e);}
  finally{opening=false;}
 }
-function launchMode(el){return el?.id==='palimpsest-safe-launch'?(androidBrowser?'body':'native'):undefined;}
+function launchMode(el){return el?.id==='palimpsest-safe-launch';}
 function activate(el,e){
  if(e?.type==='keydown'&&!['Enter',' '].includes(e.key))return;
  if(e?.type==='click'&&Date.now()-lastTap<650){if(e.cancelable)e.preventDefault();e.stopPropagation();return;}

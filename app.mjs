@@ -11,14 +11,14 @@ const option=(v,label,selected)=>'<option value="'+E(v)+'"'+(v===selected?' sele
 const cardDate=c=>c.recent||c.date;
 const idOwn=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
 const clone=x=>JSON.parse(JSON.stringify(x));
-export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
+export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root",deferStart=false}){
  const previousFocus=document.activeElement;
  let state,stateLoaded=false;
  try{state=validateState(adapter.load());stateLoaded=true;}catch{state=defaults();}
  const host=document.createElement('div');host.id='palimpsest-archive-host';
  // Mount above body so a theme's body transform/zoom cannot resize the archive.
  for(const [k,v] of Object.entries({position:'fixed',inset:'0',display:'block',visibility:'visible',opacity:'1','pointer-events':'auto','touch-action':'auto',width:'100%',height:'100%',top:'0',left:'0',right:'0',bottom:'0',zoom:'1','clip-path':'none',filter:'none','min-width':'0','min-height':'0','max-width':'none','max-height':'none',margin:'0',padding:'0',border:'0',transform:'none','box-sizing':'border-box','z-index':'2147483000',overflow:'hidden'}))host.style.setProperty(k,v,'important');
- // Android browsers can have a native modal (top layer) above the entire document.
+ // Browser dialogs can use the native top layer above ordinary document stacking.
  // Use our own dialog on demand; the archive still uses the same isolated shadow UI.
  const root=host.attachShadow({mode:'open'});
  let surface=null,mode=surfaceMode;
@@ -45,7 +45,7 @@ export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
  let reader=null,readerMode='opening',readerPage=0,storySort=navState.storySort,storyMin=navState.storyMin,readerController=null;
  let pairSelection=new Set(navState.pairSelection),scanCondition=navState.scanCondition,batchPreview=null,batchReceipt=null;
  let openingTarget=false,active=navState.active,detail=null,detailTab='versions',versionFilter='',compare=null,edit=null,query=navState.views[active].query,filter=navState.views[active].filter,selected=new Set(navState.selected),scanMode=navState.scanMode,job=null,jobStatus='',toastTimer,page=1,undo=[],closing=false,focusBefore=previousFocus;
- let roleReady=false,renderedReady=false,renderedKey='',renderedPage=1,navTimer,indexTimer,indexDirty=false;
+ let started=false,roleReady=false,renderedReady=false,renderedKey='',renderedPage=1,navTimer,indexTimer,indexDirty=false;
  const views=navState.views,positions=Object.assign(Object.create(null),navState.positions);
  function routeKey(){
    if(batchPreview)return 'batch:'+active;
@@ -61,10 +61,10 @@ export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
    clearTimeout(navTimer);capturePosition();rememberTab();
    adapter.cache?.save('nav',{active,views,positions:Object.fromEntries(Object.entries(positions).slice(-500)),scanRequested,scanCondition,scanMode,pairSelection:[...pairSelection],selected:[...selected],storySort,storyMin});
  }
- function scheduleNav(){clearTimeout(navTimer);navTimer=setTimeout(flushNav,220);}
+ function scheduleNav(){if(!started)return;clearTimeout(navTimer);navTimer=setTimeout(flushNav,220);}
  function flushIndex(){clearTimeout(indexTimer);if(indexDirty){adapter.cache?.save('index',indexSnapshot(storyMap,indexInfo,autoIndex));indexDirty=false;}}
  function dirtyIndex(){indexDirty=true;clearTimeout(indexTimer);indexTimer=setTimeout(flushIndex,500);}
- function flushCache(){flushNav();flushIndex();}
+ function flushCache(){if(started){flushNav();flushIndex();}}
  const labels={people:'人物',stories:'故事',scan:'查重',settings:'设置'};
  function toast(msg){const el=$('.p-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),4400);}
  function report(msg){$('.p-status').textContent=msg;}
@@ -117,7 +117,7 @@ export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
  function paginate(items,html){const visible=items.slice(0,page*40);return visible.map(html).join('')+(items.length>visible.length?'<div class="p-more">'+btn('more','显示更多（'+(items.length-visible.length)+'）')+'</div>':'');}
  function renderToolbar(){
    setTheme();
-   nav.innerHTML=Object.entries(labels).map(([k,v])=>'<button class="p-nav-btn '+(active===k?'active':'')+'" data-action="nav" data-id="'+k+'" '+(active===k?'aria-current="page"':'')+'>'+icon(k)+'<span>'+v+'</span></button>').join('')+'<span class="p-nav-end">Luna &amp; Sol<br>v0.1.6</span>';
+   nav.innerHTML=Object.entries(labels).map(([k,v])=>'<button class="p-nav-btn '+(active===k?'active':'')+'" data-action="nav" data-id="'+k+'" '+(active===k?'aria-current="page"':'')+'>'+icon(k)+'<span>'+v+'</span></button>').join('')+'<span class="p-nav-end">Luna &amp; Sol<br>v0.1.7</span>';
    const hasSearch=!detail&&!compare&&!edit&&!batchPreview&&(active==='people'||active==='stories'||active==='scan');
    toolbar.innerHTML=(detail||compare||edit||batchPreview?'<div class="p-crumb">'+btn('back',icon('back')+' 返回','','p-quiet')+'<span>'+E(batchPreview?'批量归档确认':compare?'版本对比':edit?'编辑档案':detail?.type==='story'?'故事档案':'人物档案')+'</span></div>':hasSearch?'<div class="p-search">'+icon('search')+'<input class="p-query" aria-label="搜索" placeholder="'+(active==='people'?'搜索人物、版本、标签…':active==='stories'?'搜索标题、人物、备注、最近消息…':'搜索角色或文件名…')+'" value="'+E(query)+'"><button data-action="clear-query" title="清空搜索" aria-label="清空搜索">'+icon('close')+'</button></div>':'')+(adapter.demo?'<span class="p-demo">离线演示</span>':'');
  }
@@ -449,7 +449,7 @@ export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
    try{await adapter.open(c,s);job=null;openingTarget=false;close();}catch(e){job=null;openingTarget=false;jobStatus='';render();toast(e.message);}
  }
  function close(){
-   if(closing)return;if(openingTarget){toast('正在切换聊天，请稍等');return;}closing=true;try{flushCache();}catch(e){console.warn('[Palimpsest] 缓存保存失败',e);}releaseReader();job?.abort();clearTimeout(toastTimer);window.removeEventListener('pagehide',flushCache);document.removeEventListener('keydown',keyCapture,true);host.remove();try{if(surface?.open)surface.close();}catch{}surface?.remove();try{focusBefore?.focus();}catch{}onClose();
+   if(closing)return;if(openingTarget){toast('正在切换聊天，请稍等');return;}closing=true;try{flushCache();}catch(e){console.warn('[Palimpsest] 缓存保存失败',e);}releaseReader();job?.abort();clearTimeout(toastTimer);clearTimeout(navTimer);clearTimeout(indexTimer);window.removeEventListener('pagehide',flushCache);document.removeEventListener('keydown',keyCapture,true);host.remove();try{if(surface?.open)surface.close();}catch{}surface?.remove();try{focusBefore?.focus();}catch{}onClose();
  }
  function keyCapture(e){
    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}
@@ -537,6 +537,7 @@ export function mountArchive({adapter,css,onClose=()=>{},surfaceMode="root"}){
    }}catch(err){toast(err.message||'操作失败');}
  });
  try{render(false);}catch(e){close();throw e;}setTimeout(()=>{try{root.querySelector('[data-action="close"]')?.focus({preventScroll:true});}catch{}},0);
- refresh().catch(e=>{if(!closing){job=null;jobStatus='无法读取角色库，请点击刷新重试';render(true);toast('读取失败：'+(e?.message||'未知错误'));}});
- return {close,host,root,surface,mode};
+ function start(){if(started||closing)return;started=true;refresh().catch(e=>{if(!closing){job=null;jobStatus='无法读取角色库，请点击刷新重试';render(true);toast('读取失败：'+(e?.message||'未知错误'));}});}
+ if(!deferStart)start();
+ return {close,host,root,surface,mode,start};
 }
