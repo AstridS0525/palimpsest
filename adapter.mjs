@@ -1,7 +1,16 @@
 import {normalizeCard,normalizeStory,fileId,validateState,defaults,storyKey} from './core.mjs';
 import {accountCacheScope,browserCache} from './cache.mjs';
 const NS='palimpsest_archive';
-const ctx=()=>window.SillyTavern?.getContext?.();
+// The standard global context may not yet be ready when the extension menu is rendered.
+let fallbackContext=null;
+const ctx=()=>{try{const c=window.SillyTavern?.getContext?.();if(c)return c;}catch{}try{return fallbackContext?.();}catch{return null;}};
+export async function ensureArchiveContext(){
+ if(ctx())return true;
+ try{const mod=await import('/scripts/st-context.js');if(typeof mod.getContext==='function')fallbackContext=mod.getContext;}catch{}
+ if(ctx())return true;
+ try{const mod=await import('/scripts/extensions.js');if(typeof mod.getContext==='function')fallbackContext=mod.getContext;}catch{}
+ return !!ctx();
+}
 export function liveAdapter(){
  const context=()=>{const c=ctx();if(!c)throw Error('酒馆接口尚未就绪，请稍后再试');return c;};
  async function post(path,body,signal){
@@ -9,11 +18,13 @@ export function liveAdapter(){
    const r=await fetch(path,{method:'POST',headers:c.getRequestHeaders(),body:JSON.stringify(body),cache:'no-store',credentials:'same-origin',signal});
    if(!r.ok)throw Error('接口返回 HTTP '+r.status+'：'+path);return r.json();
  }
- const c=context(),settings=c.extensionSettings;
- const cache=browserCache(accountCacheScope(settings,!!(settings&&typeof c.saveSettingsDebounced==='function'),()=>c.saveSettingsDebounced()));
+ // Cache failures must not prevent the archive from opening.
+ let cache;
+ try{const c=ctx(),settings=c?.extensionSettings;cache=browserCache(accountCacheScope(settings,!!(settings&&typeof c?.saveSettingsDebounced==='function'),()=>c.saveSettingsDebounced()));}
+ catch{cache=browserCache({key:'temporary-'+Math.random().toString(36).slice(2),persistent:false});}
  return {
   demo:false,cache,
-  load(){return validateState(context().extensionSettings?.[NS]);},
+  load(){const settings=context().extensionSettings;if(!settings||typeof settings!=='object')throw Error('酒馆扩展设置尚未就绪');return validateState(settings[NS]);},
   save(state){const c=context();if(!c.extensionSettings||typeof c.saveSettingsDebounced!=='function')throw Error('此客户端无法保存扩展设置，请先导出备份');c.extensionSettings[NS]=JSON.parse(JSON.stringify(state));c.saveSettingsDebounced();},
   canSave(){const c=ctx();return !!(c?.extensionSettings&&typeof c.saveSettingsDebounced==='function');},
   async cards(signal){const r=await post('/api/characters/all',{},signal);if(!Array.isArray(r))throw Error('角色接口返回异常');return r.filter(x=>x?.avatar&&x?.name).map(normalizeCard);},

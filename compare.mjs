@@ -26,7 +26,7 @@ export function valueRead(v,key=''){
   if(isRecord(v))return Object.entries(v).map(([k,x])=>propName(k)+'：'+valueRead(x,k)).join('\n');
   return str(v);
 }
-function pushDiff(out,op,text){if(!text)return;const prev=out.at(-1);if(prev?.op===op)prev.text+=text;else out.push({op,text});}
+function pushDiff(out,op,text){if(!text)return;const prev=out[out.length-1];if(prev?.op===op)prev.text+=text;else out.push({op,text});}
 // Myers shortest edit path, bounded to avoid freezing a huge changed field.
 function myers(a,b,maxD=420){
   const n=a.length,m=b.length;
@@ -99,7 +99,7 @@ export function diffHunks(ops,full=false,context=88){
     }else if(!hasChange&&current.length===0){current=[{op:'equal',text:p.text.slice(-context)}];}
     else current.push({...p});
   }
-  if(hasChange){const last=current.at(-1);if(last?.op==='equal'&&last.text.length>context)last.text=last.text.slice(0,context);flush();}
+  if(hasChange){const last=current[current.length-1];if(last?.op==='equal'&&last.text.length>context)last.text=last.text.slice(0,context);flush();}
   return result;
 }
 function bookObject(v){

@@ -9,7 +9,7 @@ export function accountCacheScope(settings,canSave,saveSettings){
    if(typeof settings[prop]==='string'&&/^[a-z0-9-]{12,100}$/i.test(settings[prop]))return {key:settings[prop],persistent:true};
    if(transientScopes.has(settings))return {key:transientScopes.get(settings),persistent:false};
    const bytes=new Uint8Array(16);try{crypto.getRandomValues(bytes);}catch{for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256);}
-   const id=Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');
+   const id=Array.from(bytes,n=>('0'+n.toString(16)).slice(-2)).join('');
    if(canSave){try{settings[prop]=id;saveSettings();return {key:id,persistent:true};}catch{try{delete settings[prop];}catch{}}}
    transientScopes.set(settings,id);return {key:id,persistent:false};
  }
@@ -57,7 +57,7 @@ export function indexSnapshot(map,info,auto){return {entries:[...map].map(([id,r
 export function restoreNavigation(raw,home='people'){
  const validTabs=['people','stories','scan','settings'];
  const validFilters={people:['all','multi','fav'],stories:['all','fav','ongoing','finished','paused'],scan:['all'],settings:['all']};
- const out={active:validTabs.includes(raw?.active)?raw.active:home,views:{},positions:Object.create(null),scanRequested:raw?.scanRequested===true,scanCondition:['all','safe','duplicate','greetings','similar','name'].includes(raw?.scanCondition)?raw.scanCondition:'all',scanMode:raw?.scanMode==='manual'?'manual':'suggestions',pairSelection:[],selected:[],storySort:raw?.storySort==='longest'?'longest':'recent',storyMin:[0,5,20,100].includes(raw?.storyMin)?raw.storyMin:0};
+ const out={active:validTabs.includes(raw?.active)?raw.active:validTabs.includes(home)?home:'people',views:{},positions:Object.create(null),scanRequested:raw?.scanRequested===true,scanCondition:['all','safe','duplicate','greetings','similar','name'].includes(raw?.scanCondition)?raw.scanCondition:'all',scanMode:raw?.scanMode==='manual'?'manual':'suggestions',pairSelection:[],selected:[],storySort:raw?.storySort==='longest'?'longest':'recent',storyMin:[0,5,20,100].includes(raw?.storyMin)?raw.storyMin:0};
  for(const tab of validTabs){const v=raw?.views?.[tab];out.views[tab]={query:typeof v?.query==='string'?v.query.slice(0,1000):'',filter:validFilters[tab].includes(v?.filter)?v.filter:'all'};}
  if(raw?.positions&&typeof raw.positions==='object')for(const [k,v] of Object.entries(raw.positions).slice(-500)){
    if(typeof k!=='string'||k.length>3000||!v||typeof v!=='object')continue;

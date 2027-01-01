@@ -12,15 +12,17 @@ const cardDate=c=>c.recent||c.date;
 const idOwn=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
 const clone=x=>JSON.parse(JSON.stringify(x));
 export function mountArchive({adapter,css,onClose=()=>{}}){
- let state;
- try{state=adapter.load();}catch{state=defaults();}
+ let state,stateLoaded=false;
+ try{state=validateState(adapter.load());stateLoaded=true;}catch{state=defaults();}
  const host=document.createElement('div');host.id='palimpsest-archive-host';
  // Mount above body so a theme's body transform/zoom cannot resize the archive.
- for(const [k,v] of Object.entries({position:'fixed',inset:'0',display:'block',width:'100%',height:'100%','min-width':'0','min-height':'0','max-width':'none','max-height':'none',margin:'0',padding:'0',border:'0',transform:'none','box-sizing':'border-box','z-index':'2147483000',overflow:'hidden'}))host.style.setProperty(k,v,'important');
+ for(const [k,v] of Object.entries({position:'fixed',inset:'0',display:'block',visibility:'visible',opacity:'1','pointer-events':'auto','touch-action':'auto',width:'100%',height:'100%',top:'0',left:'0',right:'0',bottom:'0',zoom:'1','clip-path':'none',filter:'none','min-width':'0','min-height':'0','max-width':'none','max-height':'none',margin:'0',padding:'0',border:'0',transform:'none','box-sizing':'border-box','z-index':'2147483000',overflow:'hidden'}))host.style.setProperty(k,v,'important');
  const root=host.attachShadow({mode:'open'});document.documentElement.append(host);
  root.innerHTML='<style>'+css+'</style><div class="p-overlay"><section class="p-shell" role="dialog" aria-modal="true" aria-label="重写本"><header class="p-header"><div class="p-brand"><span class="p-mark">P<span>.</span></span><div><div class="p-wordmark">Palimpsest</div><div class="p-subtitle">重写本 · 私人档案馆</div></div></div><div class="p-head-actions">'+btn('refresh',icon('refresh')+'<span>刷新</span>','','p-icon','title="刷新角色列表" aria-label="刷新角色列表"')+btn('close',icon('close'),'','p-icon','title="关闭" aria-label="关闭"')+'</div></header><div class="p-layout"><nav class="p-nav" aria-label="档案导航"></nav><main class="p-main"><div class="p-toolbar"></div><div class="p-content" tabindex="-1"></div></main></div><div class="p-status" role="status" aria-live="polite"></div><div class="p-toast" role="status" aria-live="polite"></div><input type="file" class="p-import" accept=".json,application/json" hidden></section></div>';
  const $=sel=>root.querySelector(sel),content=$('.p-content'),toolbar=$('.p-toolbar'),nav=$('.p-nav');
- const cached=restoreIndex(adapter.cache?.load('index')),navState=restoreNavigation(adapter.cache?.load('nav'),state.settings.home);
+ let cached,navState;
+ try{cached=restoreIndex(adapter.cache?.load('index'));}catch{cached=restoreIndex(null);}
+ try{navState=restoreNavigation(adapter.cache?.load('nav'),state.settings.home);}catch{navState=restoreNavigation(null,state.settings.home);}
  let cards=[],storyMap=cached.map,indexInfo=cached.info,autoIndex=cached.auto,storyErrors=new Map(),firstMap=new Map(),fullHits=null,scanResults=[],scanned=false,scanRequested=navState.scanRequested,detailErrors=0;
  let reader=null,readerMode='opening',readerPage=0,storySort=navState.storySort,storyMin=navState.storyMin,readerController=null;
  let pairSelection=new Set(navState.pairSelection),scanCondition=navState.scanCondition,batchPreview=null,batchReceipt=null;
@@ -49,6 +51,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  function toast(msg){const el=$('.p-toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),4400);}
  function report(msg){$('.p-status').textContent=msg;}
  function save(fn){
+   if(!stateLoaded){toast('原归档尚未读取，请刷新后再保存');return false;}
    const before=clone(state);const next=clone(state);
    try{fn(next);const validated=validateState(next);adapter.save(validated);undo.push(before);if(undo.length>20)undo.shift();state=validated;batchReceipt=null;render(true);return true;}catch(e){toast('未保存：'+e.message);return false;}
  }
@@ -68,7 +71,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  function portrait(c,cls=''){const src=adapter.avatar(c);const hue=(Array.from(c.id).reduce((s,x)=>s+x.charCodeAt(0),0)%130)+15;return '<div class="p-portrait '+cls+'" style="--cover-hue:'+hue+'"><span>'+E(c.name.slice(0,1).toUpperCase())+'</span>'+(src?'<img loading="lazy" decoding="async" alt="" src="'+E(src)+'">':'')+'</div>';}
  function setPage(n){page=n;render(true);}
  function goto(tab){
-   if(!Object.hasOwn(views,tab))return;const same=active===tab&&!detail&&!compare&&!edit&&!batchPreview;rememberTab();batchPreview=null;releaseReader();active=tab;detail=null;compare=null;edit=null;
+   if(!idOwn(views,tab))return;const same=active===tab&&!detail&&!compare&&!edit&&!batchPreview;rememberTab();batchPreview=null;releaseReader();active=tab;detail=null;compare=null;edit=null;
    query=views[tab].query;filter=views[tab].filter;if(!same)fullHits=null;render(same);
    if(tab==='scan'&&roleReady&&scanRequested&&!scanned&&!job)scan(true);
    else if(tab==='stories'&&roleReady&&!job)resumeIndex();
@@ -96,7 +99,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  function paginate(items,html){const visible=items.slice(0,page*40);return visible.map(html).join('')+(items.length>visible.length?'<div class="p-more">'+btn('more','显示更多（'+(items.length-visible.length)+'）')+'</div>':'');}
  function renderToolbar(){
    setTheme();
-   nav.innerHTML=Object.entries(labels).map(([k,v])=>'<button class="p-nav-btn '+(active===k?'active':'')+'" data-action="nav" data-id="'+k+'" '+(active===k?'aria-current="page"':'')+'>'+icon(k)+'<span>'+v+'</span></button>').join('')+'<span class="p-nav-end">Luna &amp; Sol<br>v0.1.4</span>';
+   nav.innerHTML=Object.entries(labels).map(([k,v])=>'<button class="p-nav-btn '+(active===k?'active':'')+'" data-action="nav" data-id="'+k+'" '+(active===k?'aria-current="page"':'')+'>'+icon(k)+'<span>'+v+'</span></button>').join('')+'<span class="p-nav-end">Luna &amp; Sol<br>v0.1.5</span>';
    const hasSearch=!detail&&!compare&&!edit&&!batchPreview&&(active==='people'||active==='stories'||active==='scan');
    toolbar.innerHTML=(detail||compare||edit||batchPreview?'<div class="p-crumb">'+btn('back',icon('back')+' 返回','','p-quiet')+'<span>'+E(batchPreview?'批量归档确认':compare?'版本对比':edit?'编辑档案':detail?.type==='story'?'故事档案':'人物档案')+'</span></div>':hasSearch?'<div class="p-search">'+icon('search')+'<input class="p-query" aria-label="搜索" placeholder="'+(active==='people'?'搜索人物、版本、标签…':active==='stories'?'搜索标题、人物、备注、最近消息…':'搜索角色或文件名…')+'" value="'+E(query)+'"><button data-action="clear-query" title="清空搜索" aria-label="清空搜索">'+icon('close')+'</button></div>':'')+(adapter.demo?'<span class="p-demo">离线演示</span>':'');
  }
@@ -108,7 +111,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
    const scroll=restoring?positions[key]?.scroll||0:preserve?content.scrollTop:0;
    if(toolbarToo)renderToolbar();
    let html='';
-   if(!roleReady&&active!=='settings')html=jobStatus.includes('无法读取')?empty('角色库读取失败','已有索引仍保留，请刷新重试。',btn('refresh','重新读取','','p-primary')):'<div class="p-loading"><h3>正在读取角色库…</h3><p>已有索引会在角色库读取完成后恢复。</p></div>';
+   if(!roleReady&&active!=='settings')html=jobStatus.includes('无法读取')?empty('角色库读取失败',jobStatus+'。已有索引仍保留，请刷新重试。',btn('refresh','重新读取','','p-primary')):'<div class="p-loading"><h3>正在读取角色库…</h3><p>已有索引会在角色库读取完成后恢复。</p></div>';
    else if(batchPreview)html=renderBatchPreview();
    else if(edit)html=renderEdit();
    else if(compare)html=renderCompare();
@@ -123,7 +126,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
    content.scrollTop=scroll;renderedKey=key;renderedPage=page;
    // If scan restoration is waiting for details, don't overwrite its saved position with the loading view.
    renderedReady=(roleReady||active==='settings')&&!(active==='scan'&&!detail&&!compare&&!edit&&scanRequested&&!scanned&&scanMode==='suggestions');
-   report(jobStatus||(!adapter.canSave()?'客户端未开放设置写入，暂不能保存归档':cards.length+' 张卡 · '+storyMap.size+'/'+cards.length+' 张已索引'+(storyErrors.size?' · '+storyErrors.size+' 张读取失败':'')));if(job&&jobStatus)$('.p-status').innerHTML=E(jobStatus)+' '+btn('cancel','取消','','p-quiet');
+   report(jobStatus||(!stateLoaded||!adapter.canSave()?'原归档尚未读取或客户端未开放设置写入，暂不能保存归档':cards.length+' 张卡 · '+storyMap.size+'/'+cards.length+' 张已索引'+(storyErrors.size?' · '+storyErrors.size+' 张读取失败':'')));if(job&&jobStatus)$('.p-status').innerHTML=E(jobStatus)+' '+btn('cancel','取消','','p-quiet');
    scheduleNav();
  }
  function top(title,sub,actions=''){return '<div class="p-pagehead"><div><h1>'+E(title)+'</h1>'+(sub?'<p>'+E(sub)+'</p>':'')+'</div><div class="p-actions">'+actions+'</div></div>';}
@@ -353,15 +356,16 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  }
  async function refresh(){
    if(job){toast('请先取消当前任务');return;}
-   await runJob('读取角色',[0],async(_,signal)=>{
-     const next=await adapter.cards(signal);if(signal.aborted||closing)return;
+   let readError='';await runJob('读取角色',[0],async(_,signal)=>{
+     let next;try{next=await adapter.cards(signal);}catch(e){readError=e?.message||'未知错误';throw e;}if(signal.aborted||closing)return;
+     if(!stateLoaded){try{state=validateState(adapter.load());stateLoaded=true;}catch{}}
      cards=next;roleReady=true;
      const ids=new Set(cards.map(c=>c.id));for(const k of storyMap.keys())if(!ids.has(k)){storyMap.delete(k);indexInfo.delete(k);dirtyIndex();}
      for(const k of storyErrors.keys())if(!ids.has(k))storyErrors.delete(k);
      for(const id of firstMap.keys())try{if(!ids.has(JSON.parse(id)[0]))firstMap.delete(id);}catch{}
      scanResults=[];scanned=false;batchPreview=null;batchReceipt=null;fullHits=null;
      if(scanRequested&&!cards.some(c=>c.shallow)){scanned=true;updateCandidates();}
-   },({failed})=>{if(failed)jobStatus='无法读取角色库，请点击刷新重试';});
+   },({failed})=>{if(failed)jobStatus='无法读取角色库：'+(readError||'请点击刷新重试');});
    if(closing||!roleReady)return;
    if(scanRequested&&!scanned&&active==='scan')await scan(true);
    if(closing)return;
@@ -412,7 +416,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  }
  function rememberStory(s,msgs){
    const rows=msgs.filter(m=>m&&typeof m.mes==='string');const first=rows.find(m=>!m.is_user&&!m.is_system);const c=findCard(s.avatar),g=groups().find(g=>g.members.some(x=>x.id===s.avatar));const user=msgs[0]?.user_name||rows.find(m=>m.is_user)?.name||'';const greetings=g?greetingsFor(g.members):[];
-   firstMap.set(s.id,{first:str(first?.mes).slice(0,4000),last:str(rows.at(-1)?.mes).slice(0,4000),match:matchGreeting(first?.mes,greetings,c?.name||'',user)});
+   firstMap.set(s.id,{first:str(first?.mes).slice(0,4000),last:str(rows[rows.length-1]?.mes).slice(0,4000),match:matchGreeting(first?.mes,greetings,c?.name||'',user)});
    const cachedRow=storyMap.get(s.avatar)?.find(x=>x.id===s.id);
    if(cachedRow){cachedRow.opening=chatText(first?.mes).slice(0,700);dirtyIndex();}
  }
@@ -431,7 +435,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
  }
  function keyCapture(e){
    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}
-   else if(e.key==='Tab'){let focusables=[...root.querySelectorAll('button:not([disabled]),a[href],input:not([hidden]),select,textarea,summary,[tabindex="0"]')].filter(x=>x.getClientRects().length);if(!focusables.length)return;const i=focusables.indexOf(root.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();focusables.at(-1).focus();}else if(!e.shiftKey&&(i<0||i===focusables.length-1)){e.preventDefault();focusables[0].focus();}}
+   else if(e.key==='Tab'){let focusables=[...root.querySelectorAll('button:not([disabled]),a[href],input:not([hidden]),select,textarea,summary,[tabindex="0"]')].filter(x=>x.getClientRects().length);if(!focusables.length)return;const i=focusables.indexOf(root.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();focusables[focusables.length-1].focus();}else if(!e.shiftKey&&(i<0||i===focusables.length-1)){e.preventDefault();focusables[0].focus();}}
  }
  document.addEventListener('keydown',keyCapture,true);window.addEventListener('pagehide',flushCache);content.addEventListener('scroll',scheduleNav,{passive:true});
  root.addEventListener('input',e=>{if(e.target.matches('.p-query')){query=e.target.value;if(active==='scan')pairSelection.clear();fullHits=null;page=1;render(false,false);const button=content.querySelector('[data-action="full-search"]');if(button)button.disabled=!query.trim();}});
@@ -489,7 +493,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
      case 'clear-ignored':if(save(s=>s.ignored=[])){updateCandidates();render();}break;
      case 'compare-pair':{const [a,b]=JSON.parse(id);compare={a,b,ids:[a,b],pair:id};render(false);await details([findCard(a),findCard(b)].filter(Boolean));break;}
      case 'version-compare':{const g=group(detail?.id);if(!g||!findCard(id))break;compare={a:g.primary.id,b:id,ids:g.members.map(c=>c.id)};render(false);await details([g.primary,findCard(id)]);break;}
-     case 'compare-group':{const g=group(id);if(!g||g.members.length<2)break;const ids=g.members.slice().sort((a,b)=>a.date-b.date).map(c=>c.id);compare={a:ids[0],b:ids.at(-1),ids};render(false);await details(g.members);break;}
+     case 'compare-group':{const g=group(id);if(!g||g.members.length<2)break;const ids=g.members.slice().sort((a,b)=>a.date-b.date).map(c=>c.id);compare={a:ids[0],b:ids[ids.length-1],ids};render(false);await details(g.members);break;}
      case 'compare-view':compare.view=id;compare.bookLimit=24;render(true);break;
      case 'compare-jump':{const target=content.querySelector('[data-diff-key="'+id+'"]');if(target){target.open=true;target.scrollIntoView({block:'start'});}break;}
      case 'compare-more-book':compare.bookLimit=(compare.bookLimit||24)+24;render(true);break;
@@ -512,6 +516,7 @@ export function mountArchive({adapter,css,onClose=()=>{}}){
      case 'clear-cache':if(job){toast('请先停止当前任务');break;}if(!confirm('清除当前浏览器的故事缓存？原始聊天和归档不会改变。'))break;releaseReader();clearTimeout(indexTimer);indexDirty=false;autoIndex=false;storyMap.clear();indexInfo.clear();storyErrors.clear();firstMap.clear();fullHits=null;adapter.cache?.clear('index');render();toast('已清空本机索引');break;
    }}catch(err){toast(err.message||'操作失败');}
  });
- render(false);setTimeout(()=>root.querySelector('[data-action="close"]')?.focus(),0);refresh();
+ render(false);setTimeout(()=>{try{root.querySelector('[data-action="close"]')?.focus({preventScroll:true});}catch{}},0);
+ refresh().catch(e=>{if(!closing){job=null;jobStatus='无法读取角色库，请点击刷新重试';render(true);toast('读取失败：'+(e?.message||'未知错误'));}});
  return {close,host,root};
 }

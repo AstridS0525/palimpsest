@@ -98,8 +98,8 @@ export function normalizeCard(raw){
   // Do not confuse profile/runtime metadata (avatar file, favorite, dates) with card content.
   const extensions=obj(d.extensions??legacy.extensions);
   fields.card_extensions=Object.fromEntries(Object.entries(extensions).filter(([k])=>!['world','fav'].includes(k)));
-  fields.other_fields=Object.fromEntries(Object.entries(d).filter(([k])=>!Object.hasOwn(fields,k)&&!['first_mes','alternate_greetings','extensions','fav','card_extensions','other_fields'].includes(k)));
-  for(const k of ['talkativeness','depth_prompt','group_only_greetings','nickname'])if(!Object.hasOwn(fields.other_fields,k)&&legacy[k]!==undefined)fields.other_fields[k]=legacy[k];
+  fields.other_fields=Object.fromEntries(Object.entries(d).filter(([k])=>!Object.prototype.hasOwnProperty.call(fields,k)&&!['first_mes','alternate_greetings','extensions','fav','card_extensions','other_fields'].includes(k)));
+  for(const k of ['talkativeness','depth_prompt','group_only_greetings','nickname'])if(!Object.prototype.hasOwnProperty.call(fields.other_fields,k)&&legacy[k]!==undefined)fields.other_fields[k]=legacy[k];
   return {id:str(raw.avatar),name:clean(field('name'))||str(raw.avatar),creator:str(field('creator')),authorVersion:str(field('character_version')),tags:limitArray(field('tags'),100).map(str),date:stamp(raw.date_added)||stamp(raw.create_date),recent:stamp(raw.date_last_chat),chatSize:raw.chat_size,favorite:raw.fav===true||raw.fav==='true'||d.extensions?.fav===true,shallow:raw.shallow===true,fields,greetings,greetingSource};
 }
 export function normalizeStory(raw,avatar){
